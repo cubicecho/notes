@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 // All API tokens carry this prefix so the auth layer can distinguish them from
-// magic-link session tokens (raw user-id UUIDs) on the Authorization header.
+// session JWTs on the Authorization header.
 export const API_TOKEN_PREFIX = 'cet_';
 
 // Number of random bytes behind a token. 32 bytes = 256 bits of entropy, which
