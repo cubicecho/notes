@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import type {
   MutationResolvers,
   QueryResolvers,
+  UserResolvers,
 } from '../../__generated__/resolvers.ts';
 
 const TOKEN_TTL_MINUTES = 15;
@@ -22,6 +23,7 @@ const EXPOSE_MAGIC_LINK = IS_DEV || process.env.EXPOSE_MAGIC_LINK === 'true';
 export const authResolvers: {
   Query: QueryResolvers;
   Mutation: MutationResolvers;
+  User: UserResolvers;
 } = {
   Query: {
     me: async (_parent, _args, context) => {
@@ -55,9 +57,10 @@ export const authResolvers: {
     },
 
     verifyMagicLink: async (_parent, args, context) => {
-      const link = await context.db.query.magicLinks.findFirst({
-        where: { token: args.token },
-      });
+      const [link] = await context.db
+        .select()
+        .from(magicLinks)
+        .where(eq(magicLinks.token, args.token));
 
       if (!link) throw new Error('Invalid or expired magic link');
       if (link.used) throw new Error('Magic link has already been used');
@@ -78,6 +81,21 @@ export const authResolvers: {
 
       // For MVP: userId is the session token — server trusts any valid UUID as a userId
       return { token: user.id, user };
+    },
+  },
+  User: {
+    // Only the caller's own, and only when their credential reaches it: an API
+    // token for another org does not.
+    personalOrg: async (parent, _args, context) => {
+      if (!context.userId || parent.id !== context.userId) {
+        return null;
+      }
+      const memberships = await context.getUserMemberships();
+      const org = await context.db.query.orgs.findFirst({
+        where: { personalForUserId: context.userId },
+      });
+      const isReachable = memberships.some((m) => m.orgId === org?.id);
+      return isReachable ? org : null;
     },
   },
 };

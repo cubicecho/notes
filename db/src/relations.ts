@@ -1,25 +1,19 @@
 import { defineRelations } from 'drizzle-orm';
-import { magicLinks } from './models/magic_links.ts';
 import { notes } from './models/notes.ts';
 import { orgMembers } from './models/org_members.ts';
 import { orgs } from './models/orgs.ts';
 import { users } from './models/users.ts';
 
+// drizzle-graphql generates CRUD for every table listed here, so a table that
+// holds secrets is left out: `magicLinks` (its tokens sign people in) and
+// `apiTokens`.
 export const relations = defineRelations(
-  { users, notes, orgs, orgMembers, magicLinks },
+  { users, notes, orgs, orgMembers },
   (r) => ({
-    users: {
-      notes: r.many.notes({ from: r.users.id, to: r.notes.userId }),
-      orgMemberships: r.many.orgMembers({
-        from: r.users.id,
-        to: r.orgMembers.userId,
-      }),
-      personalOrg: r.one.orgs({
-        from: r.users.id,
-        to: r.orgs.personalForUserId,
-        optional: true,
-      }),
-    },
+    // No relations from a user. They would reach past the orgs the caller shares
+    // with that user, and generated relation fields cannot be scoped.
+    // `User.personalOrg` is hand-written in the server.
+    users: {},
     notes: {
       user: r.one.users({ from: r.notes.userId, to: r.users.id }),
       org: r.one.orgs({ from: r.notes.orgId, to: r.orgs.id }),

@@ -72,3 +72,8 @@ type AuthPayload {
   token: String!
   user: User!
 }
+
+extend type User {
+  """The caller's own personal org. Null on anyone else, and for an API token scoped to another org."""
+  personalOrg: Org
+}

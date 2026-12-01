@@ -50,7 +50,23 @@ describe('defineAbilitiesFor', () => {
     it('cannot create notes when not in any org', () => {
       const ability = defineAbilitiesFor('u1', noOrgs);
       assert.equal(
-        ability.can(Actions.create, typed('Note', { orgId: 'org1' })),
+        ability.can(
+          Actions.create,
+          typed('Note', { orgId: 'org1', userId: 'u1' }),
+        ),
+        false,
+      );
+    });
+
+    it('cannot create a note as another author', () => {
+      const ability = defineAbilitiesFor('u1', [
+        { orgId: 'org1', role: 'member' },
+      ]);
+      assert.equal(
+        ability.can(
+          Actions.create,
+          typed('Note', { orgId: 'org1', userId: 'someone-else' }),
+        ),
         false,
       );
     });
@@ -58,11 +74,17 @@ describe('defineAbilitiesFor', () => {
     it('can create notes in member orgs', () => {
       const ability = defineAbilitiesFor('u1', member);
       assert.equal(
-        ability.can(Actions.create, typed('Note', { orgId: 'org1' })),
+        ability.can(
+          Actions.create,
+          typed('Note', { orgId: 'org1', userId: 'u1' }),
+        ),
         true,
       );
       assert.equal(
-        ability.can(Actions.create, typed('Note', { orgId: 'org2' })),
+        ability.can(
+          Actions.create,
+          typed('Note', { orgId: 'org2', userId: 'u1' }),
+        ),
         false,
       );
     });
@@ -209,7 +231,10 @@ describe('defineAbilitiesFor', () => {
     it('can still create and delete notes in the personal org', () => {
       const ability = defineAbilitiesFor('u1', personalOnly, 'personal1');
       assert.equal(
-        ability.can(Actions.create, typed('Note', { orgId: 'personal1' })),
+        ability.can(
+          Actions.create,
+          typed('Note', { orgId: 'personal1', userId: 'u1' }),
+        ),
         true,
       );
       assert.equal(
@@ -237,7 +262,10 @@ describe('defineAbilitiesFor', () => {
     it('can still manage notes and tokens within its org', () => {
       const ability = defineAbilitiesFor('u1', owner, null, isApiToken);
       assert.equal(
-        ability.can(Actions.create, typed('Note', { orgId: 'org1' })),
+        ability.can(
+          Actions.create,
+          typed('Note', { orgId: 'org1', userId: 'u1' }),
+        ),
         true,
       );
       assert.equal(
