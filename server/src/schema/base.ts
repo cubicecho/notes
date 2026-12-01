@@ -11,6 +11,7 @@ import { apiTokenResolvers } from './resolvers/api-tokens.ts';
 import { authResolvers } from './resolvers/auth.ts';
 import { noteResolvers } from './resolvers/notes.ts';
 import { orgResolvers } from './resolvers/orgs.ts';
+import { scopeQueries } from './scope.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionSDL = fs.readFileSync(
@@ -34,6 +35,7 @@ export function buildBaseSchema(db: DB): GraphQLSchema {
     },
   });
 
+  scopeQueries(drizzleSchema);
   const extended = extendSchema(drizzleSchema, parse(extensionSDL));
 
   return addResolversToSchema({

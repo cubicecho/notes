@@ -109,5 +109,6 @@ The `db/src/index.ts` singleton applies migrations automatically on startup
 
 1. Create `db/src/models/my_table.ts` with `pgTable(...)` and inferred type exports
 2. Add the export to `db/src/models/index.ts`
-3. Add the relation to `db/src/relations.ts`
+3. Add the relation to `db/src/relations.ts`, unless the table holds secrets (listing it there is
+   what generates its CRUD), and its read scope to `server/src/schema/scope.ts`
 4. Run `npm run db:generate && npm run db:migrate && npm run codegen`

@@ -13,6 +13,7 @@
 
 import {
   type PermissionsMap,
+  type Rule,
   accept,
   createCan,
   deny,
@@ -67,9 +68,28 @@ const canUser = createCan<Context, AppSubjectMap>(
   typed,
 );
 
+/**
+ * Limits an update to the columns a client may change. A rule on `where` says
+ * nothing about `set`, so without this a row can be moved into another org.
+ *
+ * @param columns - The columns that may be set.
+ * @param rule - The rule that decides everything else.
+ * @returns The combined rule. Setting another column is Forbidden.
+ */
+function settingOnly(columns: readonly string[], rule: Rule): Rule {
+  return (resolve, parent, args, context, info) => {
+    const { set } = args as { set: Record<string, unknown> };
+    const isAllowed = Object.keys(set).every((key) => columns.includes(key));
+    if (!isAllowed) {
+      throw new Error('Forbidden');
+    }
+    return rule(resolve, parent, args, context, info);
+  };
+}
+
 export const permissions: PermissionsMap<Resolvers> = {
   Query: {
-    // TODO: scope these to the caller's own data
+    // Which rows each of these may return is in schema/scope.ts.
     user: canUser(read, User),
     userSingle: canUser(read, User),
     note: canUser(read, Note),
@@ -92,20 +112,27 @@ export const permissions: PermissionsMap<Resolvers> = {
     // Users
     createUsers: deny,
     createUser: deny,
-    updateUsers: canUser(update, User, (args: MutationUpdateUsersArgs) => ({
-      id: args.where?.id?.eq ?? undefined,
-    })),
+    updateUsers: settingOnly(
+      ['email'],
+      canUser(update, User, (args: MutationUpdateUsersArgs) => ({
+        id: args.where?.id?.eq ?? undefined,
+      })),
+    ),
     deleteUsers: deny,
 
     // Notes
     createNotes: deny,
     createNote: canUser(create, Note, (args: MutationCreateNoteArgs) => ({
       orgId: args.values.orgId,
+      userId: args.values.userId,
     })),
-    updateNotes: canUser(update, Note, (args: MutationUpdateNotesArgs) => ({
-      orgId: args.where?.orgId?.eq ?? undefined,
-      userId: args.where?.userId?.eq ?? undefined,
-    })),
+    updateNotes: settingOnly(
+      ['title', 'content'],
+      canUser(update, Note, (args: MutationUpdateNotesArgs) => ({
+        orgId: args.where?.orgId?.eq ?? undefined,
+        userId: args.where?.userId?.eq ?? undefined,
+      })),
+    ),
     deleteNotes: canUser(del, Note, (args: MutationDeleteNotesArgs) => ({
       orgId: args.where?.orgId?.eq ?? undefined,
     })),
@@ -113,9 +140,12 @@ export const permissions: PermissionsMap<Resolvers> = {
     // Orgs
     createOrgs: deny,
     createOrg: canUser(create, Org),
-    updateOrgs: canUser(update, Org, (args: MutationUpdateOrgsArgs) => ({
-      id: args.where?.id?.eq ?? undefined,
-    })),
+    updateOrgs: settingOnly(
+      ['name'],
+      canUser(update, Org, (args: MutationUpdateOrgsArgs) => ({
+        id: args.where?.id?.eq ?? undefined,
+      })),
+    ),
     deleteOrgs: canUser(del, Org, (args: MutationDeleteOrgsArgs) => ({
       id: args.where?.id?.eq ?? undefined,
     })),
@@ -129,12 +159,11 @@ export const permissions: PermissionsMap<Resolvers> = {
         orgId: args.values.orgId,
       }),
     ),
-    updateOrgMembers: canUser(
-      update,
-      OrgMember,
-      (args: MutationUpdateOrgMembersArgs) => ({
+    updateOrgMembers: settingOnly(
+      ['role'],
+      canUser(update, OrgMember, (args: MutationUpdateOrgMembersArgs) => ({
         orgId: args.where?.orgId?.eq ?? undefined,
-      }),
+      })),
     ),
     deleteOrgMembers: canUser(
       del,

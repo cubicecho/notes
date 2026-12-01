@@ -68,7 +68,11 @@ export function defineAbilitiesFor(
   // and shared notes. `userId` is author metadata only and grants nothing.
   can(Actions.read, Subject.Note);
   if (memberOrgIds.length > 0) {
-    can(Actions.create, Subject.Note, { orgId: { $in: memberOrgIds } });
+    // The author is always the caller.
+    can(Actions.create, Subject.Note, {
+      orgId: { $in: memberOrgIds },
+      userId,
+    });
     can(Actions.update, Subject.Note, { orgId: { $in: memberOrgIds } });
     can(Actions.delete, Subject.Note, { orgId: { $in: memberOrgIds } });
   }

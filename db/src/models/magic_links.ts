@@ -1,5 +1,7 @@
 import { boolean, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
+// Left out of `relations.ts` so drizzle-graphql never generates CRUD for it: a
+// token here signs its holder in.
 export const magicLinks = pgTable('magic_links', {
   id: uuid('id').primaryKey().defaultRandom(),
   email: text('email').notNull(),

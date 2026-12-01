@@ -70,6 +70,17 @@ middleware/permissions/
 
 ### Key concepts
 
+**Every root field has a rule.** graphql-casl runs an unlisted field with no check, so
+`buildAppSchema` refuses to build a schema with one.
+
+**Reads are scoped in `schema/scope.ts`, not here.** A rule decides whether the caller may ask;
+`SCOPES` decides which rows the generated queries return (the caller's orgs, and the people in
+them). A new table needs an entry or the schema does not build. Generated relation fields
+are not scoped, so a relation may only lead to rows the caller reaches anyway: nothing hangs off `User`.
+
+**Updates name the columns a client may set** (`settingOnly`), because a rule on `where` says nothing
+about `set`.
+
 **`SubjectName<TResolvers>`** — derives `'User' | 'Note' | 'Org' | 'OrgMember'` from the
 generated `Resolvers` type by excluding root operations (via `OperationTypeNode`) and scalars.
 
@@ -79,7 +90,8 @@ via `ResolversTypes`. Requires `useIndexSignature: false` in `codegen.server.ts`
 **`defineAbilitiesFor(userId, memberships, personalOrgId?)`** — builds a per-request CASL
 `MongoAbility` with MongoDB-style conditions (`{ id: userId }`, `{ orgId: { $in: ownerOrgIds } }`).
 Note authorization is purely org-based (`{ orgId: { $in: memberOrgIds } }` for
-create/update/delete); `userId` grants nothing. The optional `personalOrgId`
+update/delete; create also needs `userId` to be the caller's); as an author, `userId` grants
+nothing. The optional `personalOrgId`
 adds `cannot` rules that block renaming/deleting/sharing the caller's personal
 org (these override the owner `can` rules). Subject type detection uses
 `__typename` via `abilityOptions.detectSubjectType`.
