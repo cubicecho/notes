@@ -43,7 +43,7 @@ app/
 └── src/
     ├── apollo-client.ts            # ApolloClient pointing at localhost:4000
     ├── lib/
-    │   ├── auth.ts                 # DEMO_USER_ID + getToken/setToken/clearToken
+    │   ├── auth.ts                 # loadToken/persistToken/getToken/clearToken (session JWT)
     │   ├── storage.ts              # localStorage wrapper (web only, safe on native)
     │   ├── notes.ts                # notePath, noteLabel, noteEditedAgo
 │   └── utils.ts                # cubeui's cn() and helpers (registry)
