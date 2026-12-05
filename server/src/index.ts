@@ -53,16 +53,17 @@ app.use(
 // ./mcp.ts — it runs against the permission-wrapped schema with the same
 // createContext as /graphql, so dual auth and every CASL rule apply identically).
 //
-// Mounted with app.use (not app.post) so the cors middleware also handles the
-// CORS preflight OPTIONS request and, in production, non-POST methods reach the
-// transport rather than the SPA catch-all below — matching the /graphql mount.
-app.use(
+// Mounted with app.all (not app.post) so the cors middleware also handles the
+// CORS preflight OPTIONS request and, in production, GET and DELETE reach the
+// MCP door rather than the SPA catch-all below.
+const mcp = createMcpHttpHandler({ db });
+app.all(
   '/mcp',
   cors<cors.CorsRequest>({
     origin: process.env.APP_URL ?? 'http://localhost:8081',
   }),
   express.json(),
-  createMcpHttpHandler({ db }),
+  mcp,
 );
 
 // Serve the built Expo web client (app/dist) in production so the API and the
@@ -83,4 +84,22 @@ await new Promise<void>((resolve) =>
 console.log(`GraphQL server ready at http://localhost:${PORT}/graphql`);
 if (process.env.NODE_ENV === 'production') {
   console.log(`Web app served at http://localhost:${PORT}`);
+}
+
+/**
+ * Closes the MCP door's open streams, then Apollo
+ * (whose drain plugin closes the HTTP server), and exits.
+ *
+ * @returns Nothing; the process exits when it is done.
+ */
+async function shutdown(): Promise<void> {
+  await mcp.close();
+  await server.stop();
+  process.exit(0);
+}
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    void shutdown();
+  });
 }

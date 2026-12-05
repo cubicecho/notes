@@ -3,19 +3,18 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { type ToolDescriptor, buildTools } from '@cubicecho/graphql-mcp';
+import type { CallToolResult } from '@cubicecho/mcp-host';
+import { BOTH_ERAS } from '@cubicecho/mcp-host/testing';
 import {
   apiTokens,
   orgMembers,
   orgs,
   provisionUser,
 } from '@cubicecho/notes-db';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import express from 'express';
 import { generateApiToken } from '../../lib/api-token.ts';
 import { signSessionToken } from '../../lib/session.ts';
-import { createMcpHttpHandler } from '../../mcp.ts';
+import { MCP_TOOL_OPTIONS, createMcpHttpHandler } from '../../mcp.ts';
 import { cleanDb, createTestContext, first } from '../helpers/db.ts';
 
 function toolNamed(tools: ToolDescriptor[], name: string): ToolDescriptor {
@@ -39,7 +38,7 @@ describe('graphql-mcp', () => {
 
   before(async () => {
     ctx = await createTestContext();
-    tools = buildTools(ctx.schema);
+    tools = buildTools(ctx.schema, MCP_TOOL_OPTIONS);
   });
 
   // Schema → tool-descriptor projection. Pure, no auth.
@@ -99,7 +98,7 @@ describe('graphql-mcp', () => {
     before(async () => {
       const app = express();
       // Mounted exactly as in src/index.ts (sans cors), against the test db.
-      app.use('/mcp', express.json(), createMcpHttpHandler({ db: ctx.db }));
+      app.all('/mcp', express.json(), createMcpHttpHandler({ db: ctx.db }));
       const server = http.createServer(app);
       await new Promise<void>((resolve) => server.listen(0, resolve));
       const { port } = server.address() as AddressInfo;
@@ -112,30 +111,47 @@ describe('graphql-mcp', () => {
       await closeServer();
     });
 
-    // Connects a fresh MCP client (optionally bearer-authenticated), calls one
-    // tool, and tears the connection down.
-    async function callTool(
-      token: string | undefined,
-      name: string,
-      args: Record<string, unknown>,
-    ): Promise<CallToolResult> {
-      const transport = new StreamableHTTPClientTransport(
-        baseUrl,
-        token
-          ? { requestInit: { headers: { Authorization: `Bearer ${token}` } } }
-          : undefined,
-      );
-      const client = new Client({ name: 'mcp-test', version: '0' });
-      await client.connect(transport);
-      try {
-        return (await client.callTool({
-          name,
-          arguments: args,
-        })) as CallToolResult;
-      } finally {
-        await client.close();
+    const eras = BOTH_ERAS.map(([era, connect]) => {
+      // Connects a fresh MCP client on this era (optionally
+      // bearer-authenticated) over the real port, calls one tool, and tears
+      // the connection down.
+      async function callTool(
+        token: string | undefined,
+        name: string,
+        args: Record<string, unknown>,
+      ): Promise<CallToolResult> {
+        const client = await connectAs(token);
+        try {
+          return (await client.callTool({
+            name,
+            arguments: args,
+          })) as CallToolResult;
+        } finally {
+          await client.close();
+        }
       }
-    }
+      // Connects a fresh client on this era and lists the tool names.
+      async function listToolNames(): Promise<string[]> {
+        const client = await connectAs(undefined);
+        try {
+          const { tools } = await client.listTools();
+          return tools.map((tool) => tool.name);
+        } finally {
+          await client.close();
+        }
+      }
+      // Connects on this era over the real port, so the request reaches the
+      // Express route and contextFromRequest sees its Authorization header.
+      function connectAs(token: string | undefined) {
+        const headers: Record<string, string> =
+          token === undefined ? {} : { Authorization: `Bearer ${token}` };
+        return connect(
+          { fetch: (request) => fetch(request) },
+          { url: baseUrl.href, headers },
+        );
+      }
+      return { era, callTool, listToolNames };
+    });
 
     beforeEach(async () => {
       await cleanDb(ctx.db);
@@ -175,72 +191,85 @@ describe('graphql-mcp', () => {
       values: { userId, orgId, title: 'X', content: '' },
     });
 
-    it('returns an isError tool result for an unauthenticated caller', async () => {
-      const result = await callTool(
-        undefined,
-        'createNote',
-        createNoteArgs(sharedOrgId),
-      );
-      assert.equal(result.isError, true);
-      assert.match(textOf(result), /Not authenticated/);
-    });
+    for (const { era, callTool, listToolNames } of eras) {
+      describe(`${era} era`, () => {
+        it('lists the tools under their GraphQL field names', async () => {
+          const names = await listToolNames();
+          assert.ok(names.includes('createNote'));
+          assert.ok(names.includes('myOrgs'));
+        });
 
-    it('lets a session actor create a note in their org', async () => {
-      const result = await callTool(
-        await signSessionToken(userId),
-        'createNote',
-        createNoteArgs(sharedOrgId),
-      );
-      assert.notEqual(result.isError, true);
-      // The auto-generated selection set round-trips the note's orgId.
-      assert.match(textOf(result), new RegExp(`"orgId":\\s*"${sharedOrgId}"`));
-    });
+        it('returns an isError tool result for an unauthenticated caller', async () => {
+          const result = await callTool(
+            undefined,
+            'createNote',
+            createNoteArgs(sharedOrgId),
+          );
+          assert.equal(result.isError, true);
+          assert.match(textOf(result), /Not authenticated/);
+        });
 
-    it('treats a raw user id as unauthenticated', async () => {
-      const result = await callTool(
-        userId,
-        'createNote',
-        createNoteArgs(sharedOrgId),
-      );
-      assert.equal(result.isError, true);
-      assert.match(textOf(result), /Not authenticated/);
-    });
+        it('lets a session actor create a note in their org', async () => {
+          const result = await callTool(
+            await signSessionToken(userId),
+            'createNote',
+            createNoteArgs(sharedOrgId),
+          );
+          assert.notEqual(result.isError, true);
+          // The auto-generated selection set round-trips the note's orgId.
+          assert.match(
+            textOf(result),
+            new RegExp(`"orgId":\\s*"${sharedOrgId}"`),
+          );
+        });
 
-    it('confines an API-token actor to its own org', async () => {
-      // Own org → allowed.
-      const ok = await callTool(
-        apiToken,
-        'createNote',
-        createNoteArgs(sharedOrgId),
-      );
-      assert.notEqual(ok.isError, true);
+        it('treats a raw user id as unauthenticated', async () => {
+          const result = await callTool(
+            userId,
+            'createNote',
+            createNoteArgs(sharedOrgId),
+          );
+          assert.equal(result.isError, true);
+          assert.match(textOf(result), /Not authenticated/);
+        });
 
-      // A different org the *creator* belongs to → still forbidden via the token.
-      const denied = await callTool(
-        apiToken,
-        'createNote',
-        createNoteArgs(otherOrgId),
-      );
-      assert.equal(denied.isError, true);
-      assert.match(textOf(denied), /Forbidden/);
-    });
+        it('confines an API-token actor to its own org', async () => {
+          // Own org → allowed.
+          const ok = await callTool(
+            apiToken,
+            'createNote',
+            createNoteArgs(sharedOrgId),
+          );
+          assert.notEqual(ok.isError, true);
 
-    it('forbids an API-token actor from creating a new org', async () => {
-      const result = await callTool(apiToken, 'createOrg', {
-        values: { name: 'Escapes scope' },
+          // A different org the *creator* belongs to → still forbidden via the token.
+          const denied = await callTool(
+            apiToken,
+            'createNote',
+            createNoteArgs(otherOrgId),
+          );
+          assert.equal(denied.isError, true);
+          assert.match(textOf(denied), /Forbidden/);
+        });
+
+        it('forbids an API-token actor from creating a new org', async () => {
+          const result = await callTool(apiToken, 'createOrg', {
+            values: { name: 'Escapes scope' },
+          });
+          assert.equal(result.isError, true);
+          assert.match(textOf(result), /Forbidden/);
+        });
+
+        it('runs a query tool for an authorized actor', async () => {
+          const result = await callTool(
+            await signSessionToken(userId),
+            'myOrgs',
+            {},
+          );
+          assert.notEqual(result.isError, true);
+          assert.match(textOf(result), /Shared/);
+        });
       });
-      assert.equal(result.isError, true);
-      assert.match(textOf(result), /Forbidden/);
-    });
-
-    it('runs a query tool for an authorized actor', async () => {
-      const result = await callTool(
-        await signSessionToken(userId),
-        'myOrgs',
-        {},
-      );
-      assert.notEqual(result.isError, true);
-      assert.match(textOf(result), /Shared/);
-    });
+    }
   });
 });
